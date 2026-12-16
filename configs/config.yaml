@@ -1,0 +1,227 @@
+# Nigehbaan Ear Configuration File
+
+# Project Settings
+project:
+  name: "nigehbaan-ear"
+  version: "1.0.0"
+  seed: 42
+
+# Data Settings
+data:
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  metadata_dir: "data/metadata"
+  
+  # Audio parameters
+  sample_rate: 16000
+  duration: 1.0  # seconds
+  overlap: 0.5   # 50% overlap
+  
+  # Train/Val/Test split
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  
+  # Class balance
+  balance_classes: true
+  drone_to_nondrone_ratio: 1.0
+
+# Feature Extraction
+features:
+  type: "log_mel"  # Options: log_mel, mfcc, stft
+  
+  # Spectrogram settings
+  n_fft: 2048
+  hop_length: 512
+  n_mels: 64
+  fmin: 0
+  fmax: 8000
+  
+  # MFCC settings (if using MFCC)
+  n_mfcc: 40
+  
+  # Normalization
+  normalize: true
+  norm_type: "per_sample"  # Options: per_sample, global, none
+
+# Data Augmentation
+augmentation:
+  enabled: true
+  
+  # Noise mixing
+  add_noise:
+    enabled: true
+    snr_range: [0, 20]  # dB
+    probability: 0.5
+  
+  # Time shifting
+  time_shift:
+    enabled: true
+    shift_range: [-0.1, 0.1]  # fraction of duration
+    probability: 0.3
+  
+  # Pitch shifting
+  pitch_shift:
+    enabled: true
+    n_steps: [-2, 2]  # semitones
+    probability: 0.3
+  
+  # SpecAugment
+  spec_augment:
+    enabled: true
+    time_mask_param: 20
+    freq_mask_param: 10
+    n_time_masks: 2
+    n_freq_masks: 2
+    probability: 0.5
+  
+  # Speed change
+  time_stretch:
+    enabled: false
+    rate_range: [0.9, 1.1]
+    probability: 0.2
+
+# Model Architecture
+model:
+  name: "cnn"  # Options: cnn, crnn, transfer
+  
+  # CNN settings
+  cnn:
+    filters: [16, 32, 64, 128]
+    kernel_size: [3, 3]
+    pool_size: [2, 2]
+    dropout: 0.5
+    activation: "relu"
+  
+  # CRNN settings
+  crnn:
+    filters: [16, 32, 64, 128]
+    rnn_hidden: 64
+    rnn_layers: 1
+    bidirectional: true
+    dropout: 0.5
+  
+  # Transfer learning settings
+  transfer:
+    backbone: "yamnet"  # Options: yamnet, panns
+    freeze_backbone: false
+    fine_tune_layers: 5
+
+# Training Settings
+training:
+  batch_size: 32
+  num_epochs: 50
+  learning_rate: 0.001
+  
+  # Optimizer
+  optimizer: "adam"  # Options: adam, sgd, adamw
+  weight_decay: 0.0001
+  
+  # Learning rate schedule
+  lr_scheduler:
+    enabled: true
+    type: "reduce_on_plateau"  # Options: reduce_on_plateau, cosine, step
+    patience: 5
+    factor: 0.5
+    min_lr: 0.00001
+  
+  # Loss function
+  loss: "bce"  # Options: bce, focal, weighted_bce
+  class_weights: "auto"  # Options: auto, balanced, none, [w0, w1]
+  
+  # Early stopping
+  early_stopping:
+    enabled: true
+    patience: 10
+    min_delta: 0.001
+    monitor: "val_loss"  # Options: val_loss, val_acc, val_f1
+  
+  # Gradient clipping
+  gradient_clip: 1.0
+  
+  # Mixed precision
+  use_amp: false  # Automatic Mixed Precision
+
+# Evaluation Settings
+evaluation:
+  metrics:
+    - accuracy
+    - precision
+    - recall
+    - f1_score
+    - roc_auc
+    - confusion_matrix
+  
+  # Detection threshold
+  threshold: 0.5
+  threshold_tuning: true  # Find optimal threshold on val set
+  
+  # Temporal smoothing (for real-time)
+  temporal_smoothing:
+    enabled: true
+    window_size: 5
+    min_detections: 3  # Need 3 of last 5 windows
+  
+  # SNR robustness test
+  snr_levels: [20, 15, 10, 5, 0, -5]  # dB
+
+# Inference Settings
+inference:
+  device: "auto"  # Options: auto, cpu, cuda
+  batch_size: 16
+  use_quantized: false
+  
+  # Real-time settings
+  realtime:
+    buffer_size: 1024
+    overlap_ratio: 0.5
+    alert_cooldown: 2.0  # seconds between alerts
+
+# Deployment Settings
+deployment:
+  export_format: ["onnx", "torchscript"]  # Options: onnx, torchscript, tflite
+  
+  # Quantization
+  quantization:
+    enabled: false
+    method: "dynamic"  # Options: dynamic, static, qat
+    dtype: "int8"
+  
+  # Target hardware
+  target_device: "raspberry_pi_4"
+  max_inference_time: 200  # milliseconds
+
+# Logging & Checkpointing
+logging:
+  log_dir: "experiments/logs"
+  tensorboard: true
+  log_interval: 10  # batches
+  
+  # Weights & Biases (optional)
+  wandb:
+    enabled: false
+    project: "nigehbaan-ear"
+    entity: null
+
+checkpointing:
+  save_dir: "weights"
+  save_best_only: true
+  monitor: "val_f1"
+  mode: "max"
+  save_frequency: 1  # epochs
+
+# Paths
+paths:
+  datasets:
+    huggingface_drone: "data/raw/huggingface_drone"
+    esc50: "data/raw/esc50"
+    urbansound8k: "data/raw/urbansound8k"
+  
+  weights: "weights"
+  results: "experiments/results"
+
+# Hardware Settings
+hardware:
+  num_workers: 4  # Data loading workers
+  pin_memory: true
+  device: "auto"  # auto, cpu, cuda, mps
