@@ -103,6 +103,15 @@ class DroneAudioDataset(Dataset):
             # Return zeros if loading fails
             audio = np.zeros(int(self.sr * self.duration))
         
+        # Ensure exact length
+        target_length = int(self.sr * self.duration)
+        if len(audio) < target_length:
+            # Pad if too short
+            audio = np.pad(audio, (0, target_length - len(audio)), mode='constant')
+        elif len(audio) > target_length:
+            # Truncate if too long
+            audio = audio[:target_length]
+        
         # Data augmentation
         if self.augment:
             audio = self._augment_audio(audio)
@@ -132,6 +141,18 @@ class DroneAudioDataset(Dataset):
         # Normalize
         if self.normalize:
             features = normalize_spectrogram(features, norm_type='per_sample')
+        
+        # Pad or truncate features to fixed size (64, 32)
+        target_time_frames = 32  # Fixed size for 1 second at 16kHz
+        current_time_frames = features.shape[1]
+        
+        if current_time_frames < target_time_frames:
+            # Pad with zeros
+            pad_width = target_time_frames - current_time_frames
+            features = np.pad(features, ((0, 0), (0, pad_width)), mode='constant')
+        elif current_time_frames > target_time_frames:
+            # Truncate
+            features = features[:, :target_time_frames]
         
         # Convert to tensor
         features = torch.FloatTensor(features).unsqueeze(0)  # Add channel dimension
