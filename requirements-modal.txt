@@ -1,0 +1,4 @@
+# Modal Cloud Training Requirements
+# Install with: pip install -r requirements-modal.txt
+
+modal>=0.60.0
