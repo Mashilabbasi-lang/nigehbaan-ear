@@ -173,8 +173,7 @@ def train_model(config_path='configs/config.yaml'):
         optimizer,
         mode='min',
         patience=config['training']['lr_scheduler']['patience'],
-        factor=config['training']['lr_scheduler']['factor'],
-        verbose=True
+        factor=config['training']['lr_scheduler']['factor']
     )
     
     # Training history
