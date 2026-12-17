@@ -240,24 +240,24 @@ def create_dataloaders(train_files, train_labels,
         train_dataset,
         batch_size=batch_size,
         shuffle=True,
-        num_workers=num_workers,
-        pin_memory=True
+        num_workers=0,  # Set to 0 for Colab compatibility
+        pin_memory=False  # Disable for Colab
     )
     
     val_loader = DataLoader(
         val_dataset,
         batch_size=batch_size,
         shuffle=False,
-        num_workers=num_workers,
-        pin_memory=True
+        num_workers=0,  # Set to 0 for Colab compatibility
+        pin_memory=False  # Disable for Colab
     )
     
     test_loader = DataLoader(
         test_dataset,
         batch_size=batch_size,
         shuffle=False,
-        num_workers=num_workers,
-        pin_memory=True
+        num_workers=0,  # Set to 0 for Colab compatibility
+        pin_memory=False  # Disable for Colab
     )
     
     return train_loader, val_loader, test_loader
