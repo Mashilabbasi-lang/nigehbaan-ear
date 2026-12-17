@@ -221,6 +221,9 @@ def train_model(config_path='configs/config.yaml'):
         print(f"Train Loss: {train_loss:.4f} | Train Acc: {train_metrics['accuracy']:.4f} | Train F1: {train_metrics['f1']:.4f}")
         print(f"Val Loss: {val_loss:.4f} | Val Acc: {val_metrics['accuracy']:.4f} | Val F1: {val_metrics['f1']:.4f}")
         
+        # Get current F1 score
+        val_f1 = val_metrics['f1']
+        
         # Save best model
         if val_f1 > best_val_f1:
             best_val_f1 = val_f1
