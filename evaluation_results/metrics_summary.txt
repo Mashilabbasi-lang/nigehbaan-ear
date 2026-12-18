@@ -1,0 +1,24 @@
+======================================================================
+NIGEHBAAN EAR - MODEL EVALUATION SUMMARY
+======================================================================
+
+Model Accuracy: 0.9990 (99.90%)
+ROC AUC Score: 0.4798
+
+DRONE CLASS METRICS:
+  Precision: 0.9989
+  Recall: 1.0000
+  F1-Score: 0.9994
+
+NO-DRONE CLASS METRICS:
+  Precision: 1.0000
+  Recall: 0.9907
+  F1-Score: 0.9953
+
+CONFUSION MATRIX:
+  True Positives: 892
+  True Negatives: 107
+  False Positives: 1
+  False Negatives: 0
+
+False Alarm Rate: 0.0093 (0.93%)
