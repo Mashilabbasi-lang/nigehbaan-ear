@@ -48,7 +48,7 @@ volume = modal.Volume.from_name("nigehbaan-data", create_if_missing=True)
 @app.function(
     image=image,
     gpu="A10G",  # Options: "T4", "A10G" (recommended), "A100"
-    timeout=7200,  # 2 hours max
+    timeout=10800,  # 3 hours max (increased for large dataset processing)
     volumes={"/data": volume},
     secrets=[modal.Secret.from_name("huggingface-secret")],  # For faster downloads
 )
@@ -102,87 +102,128 @@ def train_on_modal():
     
     if not os.path.exists(metadata_path):
         print("Downloading drone dataset from HuggingFace...")
+        print("Using batch loading for more reliable audio processing...")
         
-        # Use streaming to avoid automatic audio decoding issues
-        print("Using streaming mode to avoid audio decoding errors...")
         from datasets import load_dataset
+        import soundfile as sf
+        from tqdm import tqdm
         
-        # Load dataset in streaming mode - no automatic decoding
-        dataset_stream = load_dataset(
-            "geronimobasso/drone-audio-detection-samples",
-            split="train",
-            streaming=True  # Stream to avoid upfront decoding
-        )
+        # Load full dataset (not streaming) - more reliable
+        try:
+            dataset = load_dataset(
+                "geronimobasso/drone-audio-detection-samples",
+                split="train",
+                trust_remote_code=True
+            )
+            print(f"✓ Downloaded {len(dataset)} samples")
+        except Exception as e:
+            print(f"Error loading dataset: {e}")
+            print("Trying alternative loading method...")
+            # Fallback: load with explicit caching
+            dataset = load_dataset(
+                "geronimobasso/drone-audio-detection-samples",
+                split="train",
+                cache_dir="/data/huggingface_cache"
+            )
+            print(f"✓ Downloaded {len(dataset)} samples")
         
         # Create directories
         os.makedirs(dataset_path, exist_ok=True)
         os.makedirs(os.path.dirname(metadata_path), exist_ok=True)
         
-        # Extract and save audio files
-        from tqdm import tqdm
-        import soundfile as sf
-        import io
-        
         train_data = []
         val_data = []
         test_data = []
         
-        print("Processing streamed audio samples...")
-        for idx, item in enumerate(tqdm(dataset_stream, desc="Processing audio")):
+        print(f"Processing {len(dataset)} audio samples...")
+        successful = 0
+        failed = 0
+        
+        # Process in batches for better error handling
+        for idx in tqdm(range(len(dataset)), desc="Processing audio"):
             try:
-                # Get audio - in streaming mode it's already decoded
-                audio_data = item['audio']
+                item = dataset[idx]
                 
-                if isinstance(audio_data, dict) and 'array' in audio_data:
-                    audio_array = np.array(audio_data['array'], dtype=np.float32)
-                    sr = audio_data.get('sampling_rate', 16000)
+                # Get audio array - handle different possible formats
+                audio_array = None
+                sr = 16000
+                
+                if 'audio' in item:
+                    audio_data = item['audio']
                     
-                    # Resample to 16kHz if needed
-                    if sr != 16000:
-                        import librosa
-                        audio_array = librosa.resample(audio_array, orig_sr=sr, target_sr=16000)
-                        sr = 16000
-                    
-                    label = 1 if item.get('drone', False) else 0
-                    
-                    # Determine split (70/15/15)
-                    if idx % 100 < 70:
-                        split = 'train'
-                        split_data = train_data
-                    elif idx % 100 < 85:
-                        split = 'val'
-                        split_data = val_data
-                    else:
-                        split = 'test'
-                        split_data = test_data
-                    
-                    # Save audio file
-                    filename = f"{split}_{idx:06d}.wav"
-                    filepath = os.path.join(dataset_path, filename)
-                    sf.write(filepath, audio_array, sr)
-                    
-                    split_data.append({
-                        'path': filepath,
-                        'label': label,
-                        'duration': len(audio_array) / sr
-                    })
-                    
-                    # Progress update
-                    if (idx + 1) % 10000 == 0:
-                        print(f"\nProcessed {idx + 1} samples...")
-                        print(f"  Train: {len(train_data)}, Val: {len(val_data)}, Test: {len(test_data)}")
-                    
-                    # Limit for testing - remove this line for full dataset
-                    # if idx >= 1000:  # Process only first 1000 for testing
-                    #     break
-                        
+                    # Case 1: Audio is a dict with 'array' key
+                    if isinstance(audio_data, dict):
+                        if 'array' in audio_data:
+                            audio_array = np.array(audio_data['array'], dtype=np.float32)
+                            sr = audio_data.get('sampling_rate', 16000)
+                        elif 'bytes' in audio_data and audio_data['bytes']:
+                            # Case 2: Audio is bytes - decode with librosa
+                            import io
+                            audio_array, sr = librosa.load(
+                                io.BytesIO(audio_data['bytes']), 
+                                sr=16000, 
+                                mono=True
+                            )
+                        elif 'path' in audio_data and audio_data['path']:
+                            # Case 3: Audio is a file path
+                            audio_array, sr = librosa.load(
+                                audio_data['path'], 
+                                sr=16000, 
+                                mono=True
+                            )
+                    # Case 4: Audio is directly an array
+                    elif isinstance(audio_data, (list, np.ndarray)):
+                        audio_array = np.array(audio_data, dtype=np.float32)
+                
+                # Skip if we couldn't extract audio
+                if audio_array is None or len(audio_array) == 0:
+                    failed += 1
+                    if failed % 100 == 0:
+                        print(f"\nWarning: {failed} samples failed so far")
+                    continue
+                
+                # Resample if needed
+                if sr != 16000:
+                    audio_array = librosa.resample(audio_array, orig_sr=sr, target_sr=16000)
+                    sr = 16000
+                
+                # Get label
+                label = 1 if item.get('drone', False) else 0
+                
+                # Determine split (70/15/15)
+                if idx % 100 < 70:
+                    split = 'train'
+                    split_data = train_data
+                elif idx % 100 < 85:
+                    split = 'val'
+                    split_data = val_data
                 else:
-                    print(f"\nSample {idx}: Unexpected audio format")
+                    split = 'test'
+                    split_data = test_data
+                
+                # Save audio file
+                filename = f"{split}_{idx:06d}.wav"
+                filepath = os.path.join(dataset_path, filename)
+                sf.write(filepath, audio_array, sr)
+                
+                split_data.append({
+                    'path': filepath,
+                    'label': label,
+                    'duration': len(audio_array) / sr
+                })
+                
+                successful += 1
+                
+                # Progress update
+                if (idx + 1) % 10000 == 0:
+                    print(f"\n✓ Processed {idx + 1}/{len(dataset)} samples")
+                    print(f"  Successful: {successful}, Failed: {failed}")
+                    print(f"  Train: {len(train_data)}, Val: {len(val_data)}, Test: {len(test_data)}")
                     
             except Exception as e:
-                print(f"\nError processing sample {idx}: {e}")
-                import traceback
-                traceback.print_exc()
+                failed += 1
+                if failed <= 10:  # Only print first 10 errors
+                    print(f"\nError processing sample {idx}: {str(e)[:100]}")
                 continue
         
         # Save metadata
@@ -194,12 +235,22 @@ def train_on_modal():
         with open(metadata_path, 'w') as f:
             json.dump(metadata, f, indent=2)
         
-        print(f"\n✓ Processing complete!")
+        print(f"\n{'='*70}")
+        print(f"✓ Processing complete!")
+        print(f"  Successful: {successful}/{len(dataset)} ({successful/len(dataset)*100:.1f}%)")
+        print(f"  Failed: {failed}/{len(dataset)} ({failed/len(dataset)*100:.1f}%)")
         print(f"  Train: {len(train_data)} samples")
         print(f"  Val: {len(val_data)} samples")
         print(f"  Test: {len(test_data)} samples")
+        print(f"{'='*70}")
     else:
         print("✓ Dataset already exists")
+        # Load existing metadata to show stats
+        with open(metadata_path, 'r') as f:
+            metadata = json.load(f)
+        print(f"  Train: {len(metadata['train'])} samples")
+        print(f"  Val: {len(metadata['val'])} samples")
+        print(f"  Test: {len(metadata['test'])} samples")
     
     print("-" * 70)
     
