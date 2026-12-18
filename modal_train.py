@@ -16,40 +16,40 @@ GPU Options:
 
 import modal
 
-# Create Modal stub
-stub = modal.Stub("nigehbaan-ear-training")
+# Create Modal app
+app = modal.App("nigehbaan-ear-training")
 
 # Define the Modal image with all dependencies
 image = (
-    modal.Image.debian_slim()
-    .apt_install("git")  # For cloning repo
+    modal.Image.debian_slim(python_version="3.11")  # Use Python 3.11 for better compatibility
+    .apt_install("git", "ffmpeg")  # ffmpeg needed for audio processing
     .pip_install(
-        "torch==2.0.1",
-        "torchvision==0.15.2",
-        "torchaudio==2.0.2",
-        "librosa==0.10.1",
-        "numpy==1.24.3",
-        "pandas==2.0.3",
-        "scikit-learn==1.3.0",
-        "matplotlib==3.7.2",
-        "seaborn==0.12.2",
-        "tqdm==4.66.1",
-        "pyyaml==6.0.1",
-        "soundfile==0.12.1",
-        "datasets==2.14.5",  # For HuggingFace datasets
+        "torch",
+        "torchvision",
+        "torchaudio",
+        "librosa",
+        "numpy",
+        "pandas",
+        "scikit-learn",
+        "matplotlib",
+        "seaborn",
+        "tqdm",
+        "pyyaml",
+        "soundfile",
+        "datasets",  # For HuggingFace datasets
     )
 )
 
-# Create a network volume to store data and models persistently
-volume = modal.NetworkFileSystem.persisted("nigehbaan-data")
+# Create a volume to store data and models persistently
+volume = modal.Volume.from_name("nigehbaan-data", create_if_missing=True)
 
 
-@stub.function(
+@app.function(
     image=image,
     gpu="A10G",  # Options: "T4", "A10G" (recommended), "A100"
     timeout=7200,  # 2 hours max
-    network_file_systems={"/data": volume},
-    secrets=[modal.Secret.from_name("huggingface-secret")],  # Optional: if dataset needs auth
+    volumes={"/data": volume},
+    secrets=[modal.Secret.from_name("huggingface-secret")],  # For faster downloads
 )
 def train_on_modal():
     """Main training function that runs on Modal GPU"""
@@ -101,7 +101,14 @@ def train_on_modal():
     
     if not os.path.exists(metadata_path):
         print("Downloading drone dataset from HuggingFace...")
-        drone_dataset = load_dataset("nelorth/drone-sound-dataset", split="train")
+        # Disable audio decoding, we'll handle it ourselves
+        from datasets import Audio
+        drone_dataset = load_dataset(
+            "geronimobasso/drone-audio-detection-samples", 
+            split="train"
+        )
+        # Cast audio column to handle decoding properly
+        drone_dataset = drone_dataset.cast_column("audio", Audio(decode=True))
         
         print(f"✓ Downloaded {len(drone_dataset)} samples")
         print("Processing audio files...")
@@ -119,32 +126,36 @@ def train_on_modal():
         test_data = []
         
         for idx, item in enumerate(tqdm(drone_dataset, desc="Processing audio")):
-            # Save audio file
-            audio_array = np.array(item['audio']['array'])
-            sample_rate = item['audio']['sampling_rate']
-            label = 1 if item['drone'] else 0
-            
-            # Determine split (70/15/15)
-            if idx % 100 < 70:
-                split = 'train'
-                split_data = train_data
-            elif idx % 100 < 85:
-                split = 'val'
-                split_data = val_data
-            else:
-                split = 'test'
-                split_data = test_data
-            
-            # Save audio file
-            filename = f"{split}_{idx:06d}.wav"
-            filepath = os.path.join(dataset_path, filename)
-            sf.write(filepath, audio_array, sample_rate)
-            
-            split_data.append({
-                'path': filepath,
-                'label': label,
-                'duration': len(audio_array) / sample_rate
-            })
+            try:
+                # Get audio data
+                audio_array = np.array(item['audio']['array'])
+                sample_rate = item['audio']['sampling_rate']
+                label = 1 if item['drone'] else 0
+                
+                # Determine split (70/15/15)
+                if idx % 100 < 70:
+                    split = 'train'
+                    split_data = train_data
+                elif idx % 100 < 85:
+                    split = 'val'
+                    split_data = val_data
+                else:
+                    split = 'test'
+                    split_data = test_data
+                
+                # Save audio file
+                filename = f"{split}_{idx:06d}.wav"
+                filepath = os.path.join(dataset_path, filename)
+                sf.write(filepath, audio_array, sample_rate)
+                
+                split_data.append({
+                    'path': filepath,
+                    'label': label,
+                    'duration': len(audio_array) / sample_rate
+                })
+            except Exception as e:
+                print(f"Error processing sample {idx}: {e}")
+                continue
         
         # Save metadata
         metadata = {
@@ -419,7 +430,7 @@ def train_on_modal():
     }
 
 
-@stub.local_entrypoint()
+@app.local_entrypoint()
 def main():
     """Main entry point - runs training on Modal"""
     print("=" * 70)
@@ -449,9 +460,9 @@ def main():
 
 
 # Optional: Function to download model after training
-@stub.function(
+@app.function(
     image=image,
-    network_file_systems={"/data": volume},
+    volumes={"/data": volume},
 )
 def download_model():
     """Download trained model from Modal volume"""
