@@ -101,14 +101,20 @@ def train_on_modal():
     
     if not os.path.exists(metadata_path):
         print("Downloading drone dataset from HuggingFace...")
-        # Disable audio decoding, we'll handle it ourselves
-        from datasets import Audio
+        # Load dataset with features=None to avoid audio auto-decoding
+        from datasets import load_dataset, Features, Value, Audio as AudioFeature
+        
+        # Define features without automatic audio decoding
+        features = Features({
+            'audio': AudioFeature(decode=False),  # Don't decode automatically
+            'drone': Value('bool')
+        })
+        
         drone_dataset = load_dataset(
             "geronimobasso/drone-audio-detection-samples", 
-            split="train"
+            split="train",
+            features=features
         )
-        # Cast audio column to handle decoding properly
-        drone_dataset = drone_dataset.cast_column("audio", Audio(decode=True))
         
         print(f"✓ Downloaded {len(drone_dataset)} samples")
         print("Processing audio files...")
@@ -120,6 +126,7 @@ def train_on_modal():
         # Extract and save audio files
         from tqdm import tqdm
         import soundfile as sf
+        import io
         
         train_data = []
         val_data = []
@@ -127,10 +134,22 @@ def train_on_modal():
         
         for idx, item in enumerate(tqdm(drone_dataset, desc="Processing audio")):
             try:
-                # Get audio data
-                audio_array = np.array(item['audio']['array'])
-                sample_rate = item['audio']['sampling_rate']
+                # Get audio bytes directly (no decoding by HF)
+                audio_dict = item['audio']
+                if 'bytes' in audio_dict:
+                    audio_bytes = audio_dict['bytes']
+                elif 'path' in audio_dict:
+                    # If path is provided, read file
+                    with open(audio_dict['path'], 'rb') as f:
+                        audio_bytes = f.read()
+                else:
+                    print(f"Sample {idx}: No audio data found")
+                    continue
+                
                 label = 1 if item['drone'] else 0
+                
+                # Decode audio from bytes using librosa
+                audio_array, sample_rate = librosa.load(io.BytesIO(audio_bytes), sr=16000, mono=True)
                 
                 # Determine split (70/15/15)
                 if idx % 100 < 70:
@@ -153,6 +172,11 @@ def train_on_modal():
                     'label': label,
                     'duration': len(audio_array) / sample_rate
                 })
+                
+                # Progress update every 10000 samples
+                if (idx + 1) % 10000 == 0:
+                    print(f"Processed {idx + 1}/{len(drone_dataset)} samples...")
+                    
             except Exception as e:
                 print(f"Error processing sample {idx}: {e}")
                 continue
