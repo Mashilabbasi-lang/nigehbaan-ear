@@ -27,6 +27,7 @@ image = (
         "torch",
         "torchvision",
         "torchaudio",
+        "torchcodec",  # Required by datasets library for audio
         "librosa",
         "numpy",
         "pandas",
@@ -101,23 +102,17 @@ def train_on_modal():
     
     if not os.path.exists(metadata_path):
         print("Downloading drone dataset from HuggingFace...")
-        # Load dataset with features=None to avoid audio auto-decoding
-        from datasets import load_dataset, Features, Value, Audio as AudioFeature
         
-        # Define features without automatic audio decoding
-        features = Features({
-            'audio': AudioFeature(decode=False),  # Don't decode automatically
-            'drone': Value('bool')
-        })
+        # Use streaming to avoid automatic audio decoding issues
+        print("Using streaming mode to avoid audio decoding errors...")
+        from datasets import load_dataset
         
-        drone_dataset = load_dataset(
-            "geronimobasso/drone-audio-detection-samples", 
+        # Load dataset in streaming mode - no automatic decoding
+        dataset_stream = load_dataset(
+            "geronimobasso/drone-audio-detection-samples",
             split="train",
-            features=features
+            streaming=True  # Stream to avoid upfront decoding
         )
-        
-        print(f"✓ Downloaded {len(drone_dataset)} samples")
-        print("Processing audio files...")
         
         # Create directories
         os.makedirs(dataset_path, exist_ok=True)
@@ -132,53 +127,62 @@ def train_on_modal():
         val_data = []
         test_data = []
         
-        for idx, item in enumerate(tqdm(drone_dataset, desc="Processing audio")):
+        print("Processing streamed audio samples...")
+        for idx, item in enumerate(tqdm(dataset_stream, desc="Processing audio")):
             try:
-                # Get audio bytes directly (no decoding by HF)
-                audio_dict = item['audio']
-                if 'bytes' in audio_dict:
-                    audio_bytes = audio_dict['bytes']
-                elif 'path' in audio_dict:
-                    # If path is provided, read file
-                    with open(audio_dict['path'], 'rb') as f:
-                        audio_bytes = f.read()
+                # Get audio - in streaming mode it's already decoded
+                audio_data = item['audio']
+                
+                if isinstance(audio_data, dict) and 'array' in audio_data:
+                    audio_array = np.array(audio_data['array'], dtype=np.float32)
+                    sr = audio_data.get('sampling_rate', 16000)
+                    
+                    # Resample to 16kHz if needed
+                    if sr != 16000:
+                        import librosa
+                        audio_array = librosa.resample(audio_array, orig_sr=sr, target_sr=16000)
+                        sr = 16000
+                    
+                    label = 1 if item.get('drone', False) else 0
+                    
+                    # Determine split (70/15/15)
+                    if idx % 100 < 70:
+                        split = 'train'
+                        split_data = train_data
+                    elif idx % 100 < 85:
+                        split = 'val'
+                        split_data = val_data
+                    else:
+                        split = 'test'
+                        split_data = test_data
+                    
+                    # Save audio file
+                    filename = f"{split}_{idx:06d}.wav"
+                    filepath = os.path.join(dataset_path, filename)
+                    sf.write(filepath, audio_array, sr)
+                    
+                    split_data.append({
+                        'path': filepath,
+                        'label': label,
+                        'duration': len(audio_array) / sr
+                    })
+                    
+                    # Progress update
+                    if (idx + 1) % 10000 == 0:
+                        print(f"\nProcessed {idx + 1} samples...")
+                        print(f"  Train: {len(train_data)}, Val: {len(val_data)}, Test: {len(test_data)}")
+                    
+                    # Limit for testing - remove this line for full dataset
+                    # if idx >= 1000:  # Process only first 1000 for testing
+                    #     break
+                        
                 else:
-                    print(f"Sample {idx}: No audio data found")
-                    continue
-                
-                label = 1 if item['drone'] else 0
-                
-                # Decode audio from bytes using librosa
-                audio_array, sample_rate = librosa.load(io.BytesIO(audio_bytes), sr=16000, mono=True)
-                
-                # Determine split (70/15/15)
-                if idx % 100 < 70:
-                    split = 'train'
-                    split_data = train_data
-                elif idx % 100 < 85:
-                    split = 'val'
-                    split_data = val_data
-                else:
-                    split = 'test'
-                    split_data = test_data
-                
-                # Save audio file
-                filename = f"{split}_{idx:06d}.wav"
-                filepath = os.path.join(dataset_path, filename)
-                sf.write(filepath, audio_array, sample_rate)
-                
-                split_data.append({
-                    'path': filepath,
-                    'label': label,
-                    'duration': len(audio_array) / sample_rate
-                })
-                
-                # Progress update every 10000 samples
-                if (idx + 1) % 10000 == 0:
-                    print(f"Processed {idx + 1}/{len(drone_dataset)} samples...")
+                    print(f"\nSample {idx}: Unexpected audio format")
                     
             except Exception as e:
-                print(f"Error processing sample {idx}: {e}")
+                print(f"\nError processing sample {idx}: {e}")
+                import traceback
+                traceback.print_exc()
                 continue
         
         # Save metadata
@@ -190,7 +194,10 @@ def train_on_modal():
         with open(metadata_path, 'w') as f:
             json.dump(metadata, f, indent=2)
         
-        print(f"✓ Processed {len(train_data)} train, {len(val_data)} val, {len(test_data)} test samples")
+        print(f"\n✓ Processing complete!")
+        print(f"  Train: {len(train_data)} samples")
+        print(f"  Val: {len(val_data)} samples")
+        print(f"  Test: {len(test_data)} samples")
     else:
         print("✓ Dataset already exists")
     
